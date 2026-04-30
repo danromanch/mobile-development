@@ -9,6 +9,8 @@ class AppTextField extends StatelessWidget {
     this.icon,
     this.controller,
     this.keyboardType,
+    this.validator,
+    this.readOnly = false,
   });
 
   final String label;
@@ -17,6 +19,8 @@ class AppTextField extends StatelessWidget {
   final IconData? icon;
   final TextEditingController? controller;
   final TextInputType? keyboardType;
+  final String? Function(String?)? validator;
+  final bool readOnly;
 
   @override
   Widget build(BuildContext context) {
@@ -25,13 +29,18 @@ class AppTextField extends StatelessWidget {
       children: [
         Text(
           label,
-          style: Theme.of(context).textTheme.bodyLarge?.copyWith(fontWeight: FontWeight.w500),
+          style: Theme.of(context)
+              .textTheme
+              .bodyLarge
+              ?.copyWith(fontWeight: FontWeight.w500),
         ),
         const SizedBox(height: 6),
-        TextField(
+        TextFormField(
           controller: controller,
           obscureText: obscure,
           keyboardType: keyboardType,
+          validator: validator,
+          readOnly: readOnly,
           decoration: InputDecoration(
             hintText: hint,
             prefixIcon: icon != null ? Icon(icon, size: 20) : null,

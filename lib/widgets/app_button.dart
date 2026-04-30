@@ -4,12 +4,12 @@ class AppButton extends StatelessWidget {
   const AppButton({
     super.key,
     required this.label,
-    required this.onTap,
+    this.onTap,
     this.outlined = false,
   });
 
   final String label;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   final bool outlined;
 
   @override
