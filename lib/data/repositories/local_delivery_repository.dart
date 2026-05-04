@@ -41,4 +41,9 @@ class LocalDeliveryRepository implements AbstractDeliveryRepository {
       jsonEncode(deliveries.map((d) => d.toJson()).toList()),
     );
   }
+
+  Future<void> replaceAll(List<DeliveryModel> deliveries) => _storage.write(
+        _key,
+        jsonEncode(deliveries.map((d) => d.toJson()).toList()),
+      );
 }

@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../../../app_theme.dart';
+import '../../../core/models/user_model.dart';
 import '../../../core/validators/auth_validator.dart';
 import '../../../data/dependencies/app_dependencies.dart';
+import '../../../data/services/api_service.dart';
 import '../../../services/connectivity_service.dart';
 import '../../../widgets/app_button.dart';
 import '../../../widgets/app_text_field.dart';
@@ -30,45 +32,58 @@ class _LoginScreenState extends State<LoginScreen> {
   Future<void> _signIn() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
-    // Capture navigator and messenger before async gap.
     final messenger = ScaffoldMessenger.of(context);
     final navigator = Navigator.of(context);
-
-    final hasInternet = await ConnectivityService.instance.hasConnection();
-
-    if (!hasInternet) {
-      messenger.showSnackBar(
-        const SnackBar(
-          content: Text(
-            'No internet connection. Please check your network and try again.',
-          ),
-          backgroundColor: Colors.orange,
-          duration: Duration(seconds: 4),
-        ),
-      );
-      return;
-    }
+    final email = _emailController.text.trim();
+    final password = _passwordController.text;
 
     setState(() => _isLoading = true);
 
     try {
-      final isValid = await AppDependencies.userRepository.validateCredentials(
-        _emailController.text,
-        _passwordController.text,
-      );
+      final online = await ConnectivityService.instance.hasConnection();
 
+      if (online) {
+        try {
+          final result = await const ApiService().login(email: email, password: password);
+          final token = result['token'] as String;
+          final apiUser = result['user'] as Map<String, dynamic>;
+          final user = UserModel(
+            name: apiUser['name'] as String,
+            email: apiUser['email'] as String,
+            phone: '',
+            password: password,
+          );
+          await AppDependencies.userRepository.saveUser(user);
+          await AppDependencies.saveToken(token);
+          await AppDependencies.saveSession(email);
+          if (!mounted) return;
+          await navigator.pushReplacementNamed('/home');
+          return;
+        } catch (e) {
+          final msg = e.toString().toLowerCase();
+          if (msg.contains('invalid credentials') || msg.contains('unauthorized')) {
+            messenger.showSnackBar(const SnackBar(
+              content: Text('Invalid email or password.'),
+              backgroundColor: Colors.redAccent,
+            ));
+            return;
+          }
+          // Server/network error → fall through to local credential check
+        }
+      }
+
+      // Offline or server unreachable: validate locally cached credentials.
+      final valid = await AppDependencies.userRepository
+          .validateCredentials(email, password);
       if (!mounted) return;
-
-      if (isValid) {
-        await AppDependencies.saveSession(_emailController.text.trim());
+      if (valid) {
+        await AppDependencies.saveSession(email);
         await navigator.pushReplacementNamed('/home');
       } else {
-        messenger.showSnackBar(
-          const SnackBar(
-            content: Text('Invalid email or password.'),
-            backgroundColor: Colors.redAccent,
-          ),
-        );
+        messenger.showSnackBar(const SnackBar(
+          content: Text('Invalid email or password.'),
+          backgroundColor: Colors.redAccent,
+        ));
       }
     } finally {
       if (mounted) setState(() => _isLoading = false);

@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../../core/models/user_model.dart';
 import '../../../core/validators/auth_validator.dart';
 import '../../../data/dependencies/app_dependencies.dart';
+import '../../../data/services/api_service.dart';
+import '../../../services/connectivity_service.dart';
 import '../../../widgets/app_button.dart';
 import '../../../widgets/app_text_field.dart';
 
@@ -36,18 +38,46 @@ class _RegisterScreenState extends State<RegisterScreen> {
     if (!(_formKey.currentState?.validate() ?? false)) return;
     setState(() => _isLoading = true);
 
-    try {
-      final user = UserModel(
-        name: _nameController.text.trim(),
-        email: _emailController.text.trim(),
-        phone: _phoneController.text.trim(),
-        password: _passwordController.text,
-      );
-      await AppDependencies.userRepository.saveUser(user);
-      await AppDependencies.saveSession(user.email);
+    final navigator = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
 
+    try {
+      final name = _nameController.text.trim();
+      final email = _emailController.text.trim();
+      final phone = _phoneController.text.trim();
+      final password = _passwordController.text;
+      final user = UserModel(name: name, email: email, phone: phone, password: password);
+
+      final online = await ConnectivityService.instance.hasConnection();
+
+      if (online) {
+        try {
+          final result = await const ApiService()
+              .register(name: name, email: email, password: password);
+          final token = result['token'] as String;
+          await AppDependencies.userRepository.saveUser(user);
+          await AppDependencies.saveToken(token);
+          await AppDependencies.saveSession(email);
+          if (!mounted) return;
+          await navigator.pushReplacementNamed('/home');
+          return;
+        } catch (e) {
+          if (e.toString().toLowerCase().contains('already exists')) {
+            messenger.showSnackBar(const SnackBar(
+              content: Text('Email already registered. Please sign in.'),
+              backgroundColor: Colors.orange,
+            ));
+            return;
+          }
+          // Server/network error → save locally and continue
+        }
+      }
+
+      // Offline: register locally only.
+      await AppDependencies.userRepository.saveUser(user);
+      await AppDependencies.saveSession(email);
       if (!mounted) return;
-      await Navigator.pushReplacementNamed(context, '/home');
+      await navigator.pushReplacementNamed('/home');
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
