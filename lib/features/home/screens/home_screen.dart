@@ -1,10 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../../app_theme.dart';
+import '../../../core/app_state.dart';
 import '../../../core/models/delivery_model.dart';
 import '../../../core/models/user_model.dart';
 import '../../../data/dependencies/app_dependencies.dart';
 import '../../../data/repositories/abstract_delivery_repository.dart';
+import '../../../services/connectivity_service.dart';
+import '../../../services/mqtt_service.dart';
 import '../../../widgets/mailbox_status_card.dart';
 
 const _totalCells = 5;
@@ -34,10 +39,89 @@ class _HomeScreenState extends State<HomeScreen> {
   List<DeliveryModel> _deliveries = [];
   AbstractDeliveryRepository? _deliveryRepo;
 
+  // MQTT state
+  bool _mqttConnected = false;
+  String? _latestTemperature;
+  final List<_TempReading> _tempHistory = [];
+
+  // Connectivity state
+  bool _isOnline = true;
+  StreamSubscription<bool>? _connectivitySub;
+  StreamSubscription<String>? _mqttSub;
+
   @override
   void initState() {
     super.initState();
     _loadData();
+    _connectMqtt();
+    _monitorConnectivity();
+    _consumePendingWarning();
+  }
+
+  @override
+  void dispose() {
+    _connectivitySub?.cancel();
+    _mqttSub?.cancel();
+    super.dispose();
+  }
+
+  void _consumePendingWarning() {
+    final warning = AppState.pendingWarning;
+    if (warning == null) return;
+    AppState.pendingWarning = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(warning),
+          backgroundColor: Colors.orange.shade700,
+          duration: const Duration(seconds: 6),
+        ),
+      );
+    });
+  }
+
+  Future<void> _connectMqtt() async {
+    final connected = await MqttService.instance.connect();
+    if (!mounted) return;
+    setState(() => _mqttConnected = connected);
+
+    _mqttSub = MqttService.instance.messages.listen((payload) {
+      if (!mounted) return;
+      setState(() {
+        _latestTemperature = payload;
+        _tempHistory.insert(
+          0,
+          _TempReading(value: payload, time: DateTime.now()),
+        );
+        if (_tempHistory.length > 10) _tempHistory.removeLast();
+      });
+    });
+  }
+
+  void _monitorConnectivity() {
+    _connectivitySub =
+        ConnectivityService.instance.onStatusChanged.listen((isOnline) {
+      if (!mounted) return;
+      setState(() => _isOnline = isOnline);
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isOnline
+                ? 'Internet connection restored.'
+                : 'Internet connection lost.',
+          ),
+          backgroundColor: isOnline ? Colors.green : Colors.red,
+          duration: const Duration(seconds: 3),
+        ),
+      );
+
+      // Reconnect MQTT when internet comes back.
+      if (isOnline && !MqttService.instance.isConnected) {
+        _connectMqtt();
+      }
+    });
   }
 
   Future<void> _loadData() async {
@@ -59,6 +143,37 @@ class _HomeScreenState extends State<HomeScreen> {
       _deliveryRepo = repo;
       _deliveries = deliveries;
     });
+  }
+
+  Future<void> _logout() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Sign out'),
+        content: const Text('Are you sure you want to sign out?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text(
+              'Sign out',
+              style: TextStyle(color: Colors.red),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    await MqttService.instance.disconnect();
+    await AppDependencies.clearSession();
+
+    if (!mounted) return;
+    await Navigator.pushReplacementNamed(context, '/login');
   }
 
   Future<void> _showAddDelivery() async {
@@ -103,10 +218,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text(
-              'Remove',
-              style: TextStyle(color: Colors.red),
-            ),
+            child: const Text('Remove', style: TextStyle(color: Colors.red)),
           ),
         ],
       ),
@@ -151,14 +263,31 @@ class _HomeScreenState extends State<HomeScreen> {
         child: CustomScrollView(
           slivers: [
             SliverToBoxAdapter(
-              child: _HomeHeader(user: _user, initials: _initials),
+              child: _HomeHeader(
+                user: _user,
+                initials: _initials,
+                onLogout: _logout,
+                onProfile: () => Navigator.pushNamed(context, '/profile'),
+              ),
             ),
+            if (!_isOnline)
+              const SliverToBoxAdapter(child: _OfflineBanner()),
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
                 child: MailboxStatusCard(
                   hasNewMail: _deliveries.isNotEmpty,
                   mailCount: _deliveries.length,
+                ),
+              ),
+            ),
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                child: _TemperatureCard(
+                  connected: _mqttConnected,
+                  latest: _latestTemperature,
+                  history: _tempHistory,
                 ),
               ),
             ),
@@ -199,48 +328,280 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-class _HomeHeader extends StatelessWidget {
-  const _HomeHeader({required this.user, required this.initials});
+// ---------------------------------------------------------------------------
+// Temperature card widget
+// ---------------------------------------------------------------------------
 
-  final UserModel? user;
-  final String initials;
+class _TempReading {
+  _TempReading({required this.value, required this.time});
+  final String value;
+  final DateTime time;
+}
+
+class _TemperatureCard extends StatelessWidget {
+  const _TemperatureCard({
+    required this.connected,
+    required this.latest,
+    required this.history,
+  });
+
+  final bool connected;
+  final String? latest;
+  final List<_TempReading> history;
+
+  String _timeLabel(DateTime t) {
+    final now = DateTime.now();
+    final diff = now.difference(t);
+    if (diff.inSeconds < 60) return '${diff.inSeconds}s ago';
+    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
+    return '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 20, 16, 16),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppTheme.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Good morning', style: Theme.of(context).textTheme.bodyMedium),
-              Text(
-                user?.name ?? '…',
-                style: Theme.of(context).textTheme.headlineMedium,
-              ),
-            ],
-          ),
-          GestureDetector(
-            onTap: () => Navigator.pushNamed(context, '/profile'),
-            child: CircleAvatar(
-              radius: 22,
-              backgroundColor: Theme.of(context).colorScheme.primary,
-              child: Text(
-                initials,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w600,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.thermostat_outlined,
+                  size: 20,
+                  color: AppTheme.accent,
                 ),
+                const SizedBox(width: 8),
+                const Text(
+                  'Temperature Monitor',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: AppTheme.primary,
+                  ),
+                ),
+                const Spacer(),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: connected
+                        ? Colors.green.shade50
+                        : Colors.red.shade50,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: connected ? Colors.green : Colors.red,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        connected
+                            ? Icons.circle
+                            : Icons.circle_outlined,
+                        size: 8,
+                        color: connected ? Colors.green : Colors.red,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        connected ? 'Connected' : 'Disconnected',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: connected ? Colors.green : Colors.red,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: latest != null
+                ? Row(
+                    children: [
+                      Text(
+                        latest!,
+                        style: const TextStyle(
+                          fontSize: 36,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.primary,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      const Padding(
+                        padding: EdgeInsets.only(top: 8),
+                        child: Text(
+                          '°C',
+                          style: TextStyle(
+                            fontSize: 18,
+                            color: AppTheme.subtle,
+                          ),
+                        ),
+                      ),
+                    ],
+                  )
+                : Text(
+                    connected
+                        ? 'Waiting for data…'
+                        : 'MQTT not connected',
+                    style: const TextStyle(
+                      color: AppTheme.subtle,
+                      fontSize: 14,
+                    ),
+                  ),
+          ),
+          if (history.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            const Divider(height: 1, color: AppTheme.border),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+              child: Text(
+                'Recent readings',
+                style: Theme.of(context)
+                    .textTheme
+                    .bodyMedium
+                    ?.copyWith(fontWeight: FontWeight.w500),
               ),
             ),
+            ...history.take(5).map(
+                  (r) => Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 2, 16, 2),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          '${r.value} °C',
+                          style: const TextStyle(
+                            fontSize: 14,
+                            color: AppTheme.primary,
+                          ),
+                        ),
+                        Text(
+                          _timeLabel(r.time),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: AppTheme.subtle,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+          ],
+          const SizedBox(height: 14),
+        ],
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Offline banner
+// ---------------------------------------------------------------------------
+
+class _OfflineBanner extends StatelessWidget {
+  const _OfflineBanner();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      color: Colors.orange.shade700,
+      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
+      child: const Row(
+        children: [
+          Icon(Icons.wifi_off, color: Colors.white, size: 16),
+          SizedBox(width: 8),
+          Text(
+            'No internet connection',
+            style: TextStyle(color: Colors.white, fontSize: 13),
           ),
         ],
       ),
     );
   }
 }
+
+// ---------------------------------------------------------------------------
+// Header
+// ---------------------------------------------------------------------------
+
+class _HomeHeader extends StatelessWidget {
+  const _HomeHeader({
+    required this.user,
+    required this.initials,
+    required this.onLogout,
+    required this.onProfile,
+  });
+
+  final UserModel? user;
+  final String initials;
+  final VoidCallback onLogout;
+  final VoidCallback onProfile;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 20, 8, 16),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Good morning',
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+              Text(
+                user?.name ?? '…',
+                style: Theme.of(context).textTheme.headlineMedium,
+              ),
+            ],
+          ),
+          Row(
+            children: [
+              IconButton(
+                icon: const Icon(Icons.logout, color: AppTheme.subtle),
+                tooltip: 'Sign out',
+                onPressed: onLogout,
+              ),
+              GestureDetector(
+                onTap: onProfile,
+                child: CircleAvatar(
+                  radius: 22,
+                  backgroundColor: Theme.of(context).colorScheme.primary,
+                  child: Text(
+                    initials,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Cell card
+// ---------------------------------------------------------------------------
 
 class _CellCard extends StatelessWidget {
   const _CellCard({required this.cell, this.delivery, this.onRemove});
@@ -269,7 +630,9 @@ class _CellCard extends StatelessWidget {
             width: 40,
             height: 40,
             decoration: BoxDecoration(
-              color: isEmpty ? AppTheme.border : const Color(0xFFEFF6FF),
+              color: isEmpty
+                  ? AppTheme.border
+                  : const Color(0xFFEFF6FF),
               borderRadius: BorderRadius.circular(8),
             ),
             child: Icon(
@@ -295,7 +658,10 @@ class _CellCard extends StatelessWidget {
                       ),
                       const Text(
                         'Empty',
-                        style: TextStyle(fontSize: 12, color: AppTheme.subtle),
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: AppTheme.subtle,
+                        ),
                       ),
                     ],
                   )
@@ -349,6 +715,10 @@ class _CellCard extends StatelessWidget {
     );
   }
 }
+
+// ---------------------------------------------------------------------------
+// Add delivery dialog
+// ---------------------------------------------------------------------------
 
 class _AddDeliveryDialog extends StatefulWidget {
   const _AddDeliveryDialog({required this.emptyCells});

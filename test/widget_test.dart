@@ -11,7 +11,7 @@ import 'package:lab2/main.dart';
 
 void main() {
   testWidgets('App smoke test', (WidgetTester tester) async {
-    await tester.pumpWidget(const SmartMailboxApp());
+    await tester.pumpWidget(const SmartMailboxApp(initialRoute: '/login'));
     expect(find.text('Welcome back'), findsOneWidget);
   });
 }

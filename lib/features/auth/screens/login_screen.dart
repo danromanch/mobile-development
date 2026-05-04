@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../app_theme.dart';
 import '../../../core/validators/auth_validator.dart';
 import '../../../data/dependencies/app_dependencies.dart';
+import '../../../services/connectivity_service.dart';
 import '../../../widgets/app_button.dart';
 import '../../../widgets/app_text_field.dart';
 
@@ -28,6 +29,26 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _signIn() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
+
+    // Capture navigator and messenger before async gap.
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+
+    final hasInternet = await ConnectivityService.instance.hasConnection();
+
+    if (!hasInternet) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text(
+            'No internet connection. Please check your network and try again.',
+          ),
+          backgroundColor: Colors.orange,
+          duration: Duration(seconds: 4),
+        ),
+      );
+      return;
+    }
+
     setState(() => _isLoading = true);
 
     try {
@@ -39,9 +60,10 @@ class _LoginScreenState extends State<LoginScreen> {
       if (!mounted) return;
 
       if (isValid) {
-        await Navigator.pushReplacementNamed(context, '/home');
+        await AppDependencies.saveSession(_emailController.text.trim());
+        await navigator.pushReplacementNamed('/home');
       } else {
-        ScaffoldMessenger.of(context).showSnackBar(
+        messenger.showSnackBar(
           const SnackBar(
             content: Text('Invalid email or password.'),
             backgroundColor: Colors.redAccent,

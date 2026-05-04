@@ -44,6 +44,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
         password: _passwordController.text,
       );
       await AppDependencies.userRepository.saveUser(user);
+      await AppDependencies.saveSession(user.email);
 
       if (!mounted) return;
       await Navigator.pushReplacementNamed(context, '/home');

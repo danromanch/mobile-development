@@ -4,6 +4,7 @@ import '../../../app_theme.dart';
 import '../../../core/models/user_model.dart';
 import '../../../core/validators/auth_validator.dart';
 import '../../../data/dependencies/app_dependencies.dart';
+import '../../../services/mqtt_service.dart';
 import '../../../widgets/app_button.dart';
 import '../../../widgets/app_text_field.dart';
 
@@ -118,12 +119,42 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     if (confirmed != true || !mounted) return;
 
+    await MqttService.instance.disconnect();
     await AppDependencies.userRepository.deleteUser();
+    await AppDependencies.clearSession();
+
     if (!mounted) return;
     await Navigator.pushReplacementNamed(context, '/login');
   }
 
   Future<void> _signOut() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Sign out'),
+        content: const Text('Are you sure you want to sign out?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text(
+              'Sign out',
+              style: TextStyle(color: Colors.red),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    await MqttService.instance.disconnect();
+    await AppDependencies.clearSession();
+
+    if (!mounted) return;
     await Navigator.pushReplacementNamed(context, '/login');
   }
 
@@ -140,9 +171,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   @override
   Widget build(BuildContext context) {
     if (_isLoading) {
-      return const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
-      );
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
 
     return Scaffold(
@@ -183,8 +212,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 icon: Icons.person_outline,
                 controller: _nameController,
                 readOnly: !_isEditing,
-                validator:
-                    _isEditing ? AuthValidator.validateName : null,
+                validator: _isEditing ? AuthValidator.validateName : null,
               ),
               const SizedBox(height: 16),
               AppTextField(
@@ -193,8 +221,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 controller: _emailController,
                 keyboardType: TextInputType.emailAddress,
                 readOnly: !_isEditing,
-                validator:
-                    _isEditing ? AuthValidator.validateEmail : null,
+                validator: _isEditing ? AuthValidator.validateEmail : null,
               ),
               const SizedBox(height: 16),
               AppTextField(
@@ -203,8 +230,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 controller: _phoneController,
                 keyboardType: TextInputType.phone,
                 readOnly: !_isEditing,
-                validator:
-                    _isEditing ? AuthValidator.validatePhone : null,
+                validator: _isEditing ? AuthValidator.validatePhone : null,
               ),
               const SizedBox(height: 32),
               if (_isEditing) ...[
