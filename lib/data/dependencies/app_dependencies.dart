@@ -16,6 +16,7 @@ class AppDependencies {
   static late final AbstractUserRepository userRepository;
   static late final AbstractStorage _storage;
   static ApiService _api = const ApiService();
+  static ApiService get api => _api;
 
   static const _sessionKey = 'session_active_email';
   static const _tokenKey = 'auth_token';

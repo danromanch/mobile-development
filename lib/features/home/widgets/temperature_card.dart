@@ -1,12 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../app_theme.dart';
-
-class TempReading {
-  TempReading({required this.value, required this.time});
-  final String value;
-  final DateTime time;
-}
+import '../cubit/sensor_state.dart';
 
 class TemperatureCard extends StatelessWidget {
   const TemperatureCard({
@@ -132,24 +127,16 @@ class TemperatureCard extends StatelessWidget {
                     ?.copyWith(fontWeight: FontWeight.w500),
               ),
             ),
-            ...history.take(5).map(
-                  (r) => Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 2, 16, 2),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          '${r.value} °C',
-                          style: const TextStyle(fontSize: 14, color: AppTheme.primary),
-                        ),
-                        Text(
-                          _timeLabel(r.time),
-                          style: const TextStyle(fontSize: 12, color: AppTheme.subtle),
-                        ),
-                      ],
-                    ),
+            ...history.take(5).map((r) => Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 2, 16, 2),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('${r.value} °C', style: const TextStyle(fontSize: 14, color: AppTheme.primary)),
+                      Text(_timeLabel(r.time), style: const TextStyle(fontSize: 12, color: AppTheme.subtle)),
+                    ],
                   ),
-                ),
+                )),
           ],
           const SizedBox(height: 14),
         ],
