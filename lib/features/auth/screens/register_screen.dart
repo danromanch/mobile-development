@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:torch_plugin/torch_plugin.dart';
 
 import '../../../core/validators/auth_validator.dart';
 import '../../../widgets/app_button.dart';
@@ -33,6 +34,7 @@ class _RegisterViewState extends State<_RegisterView> {
   final _phoneController = TextEditingController();
   final _passwordController = TextEditingController();
   final _confirmController = TextEditingController();
+  bool _torchOn = false;
 
   @override
   void dispose() {
@@ -70,7 +72,25 @@ class _RegisterViewState extends State<_RegisterView> {
       builder: (context, state) {
         final isLoading = state is AuthLoading;
         return Scaffold(
-          appBar: AppBar(title: const Text('Create account'), centerTitle: false),
+          appBar: AppBar(
+            title: const Text('Create account'),
+            centerTitle: false,
+            actions: [
+              IconButton(
+                icon: Icon(_torchOn ? Icons.flashlight_on : Icons.flashlight_off),
+                tooltip: 'Toggle flashlight',
+                onPressed: () async {
+                  if (_torchOn) {
+                    await TorchPlugin.offLight(context);
+                  } else {
+                    await TorchPlugin.onLight(context);
+                  }
+                  if (!mounted) return;
+                  setState(() => _torchOn = !_torchOn);
+                },
+              ),
+            ],
+          ),
           body: SingleChildScrollView(
             padding: const EdgeInsets.all(24),
             child: Form(

@@ -39,6 +39,9 @@ dependencies:
   connectivity_plus: ^6.0.0
   http: ^1.2.0
   flutter_bloc: ^8.1.6
+  torch_plugin:
+    git:
+      url: git@github.com:danromanch/flutter_torch_plugin.git
 
 dev_dependencies:
   flutter_test:
